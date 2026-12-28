@@ -1,0 +1,12 @@
+{
+  "name": "polymarket-btc-5m-iv",
+  "version": "1.0.0",
+  "description": "Live Black-Scholes implied volatility of Polymarket US BTC 5-minute Up/Down contract midpoints",
+  "type": "module",
+  "private": true,
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/*.test.js"
+  }
+}

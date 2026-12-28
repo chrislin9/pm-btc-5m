@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BTC 5m implied volatility &amp; surface · Polymarket US</title>
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="icon" href="data:,">
+</head>
+<body class="viz-root">
+<main>
+  <header class="top">
+    <div>
+      <h1>BTC 5-minute implied volatility</h1>
+      <p>Black-Scholes IV backed out of the Up-contract midpoint on Polymarket US “BTC Up or Down 5m” markets</p>
+    </div>
+    <div class="conn" id="conn" role="status" aria-live="polite"></div>
+  </header>
+
+  <nav class="tabs" role="tablist" aria-label="Views">
+    <button role="tab" id="tab-ts" data-view="ts" aria-selected="true" aria-controls="view-ts">Time series</button>
+    <button role="tab" id="tab-surf" data-view="surf" aria-selected="false" aria-controls="view-surf">Volatility surface</button>
+  </nav>
+
+  <div class="filters" role="toolbar" aria-label="Chart controls">
+    <label class="ctl" data-view="ts">Range
+      <span class="seg" id="range">
+        <button data-v="window" aria-pressed="true">This window</button>
+        <button data-v="15m" aria-pressed="false">15 min</button>
+        <button data-v="1h" aria-pressed="false">1 hour</button>
+        <button data-v="all" aria-pressed="false">All</button>
+      </span>
+    </label>
+    <label class="ctl">Spot (S)
+      <select id="source">
+        <option value="brti">BRTI (settlement index)</option>
+        <option value="adj">Coinbase + BRTI basis</option>
+        <option value="cb">Coinbase mid</option>
+      </select>
+    </label>
+    <label class="ctl">Model
+      <select id="model">
+        <option value="bs">Black-Scholes digital</option>
+        <option value="avg">BS + settlement averaging</option>
+      </select>
+    </label>
+    <label class="ctl" data-view="ts">IV axis
+      <span class="seg" id="yscale">
+        <button data-v="robust" aria-pressed="true">Robust</button>
+        <button data-v="full" aria-pressed="false">Full</button>
+      </span>
+    </label>
+    <label class="ctl" data-view="surf" hidden>Surface
+      <span class="seg" id="surfmode">
+        <button data-v="live" aria-pressed="true">Live: all BTC contracts</button>
+        <button data-v="hist" aria-pressed="false">5-minute history</button>
+      </span>
+    </label>
+    <span class="spacer"></span>
+    <button class="btn" id="csv" data-view="ts">Download CSV</button>
+    <button class="btn" id="surf-csv" data-view="surf" hidden>Download CSV</button>
+    <button class="btn" id="theme" aria-label="Toggle dark mode">Theme</button>
+  </div>
+
+  <div id="view-ts" role="tabpanel" aria-labelledby="tab-ts">
+  <section class="tiles" aria-label="Current values">
+    <div class="tile hero">
+      <div class="label">Implied volatility, mid (annualized)</div>
+      <div class="value" id="t-iv">–</div>
+      <div class="sub" id="t-iv-sub"></div>
+      <div class="note" id="t-iv-note" hidden></div>
+    </div>
+    <div class="tile">
+      <div class="label">Up contract mid</div>
+      <div class="value" id="t-mid">–</div>
+      <div class="sub" id="t-mid-sub"></div>
+    </div>
+    <div class="tile">
+      <div class="label">BTC spot vs price to beat</div>
+      <div class="value" id="t-spot">–</div>
+      <div class="sub" id="t-spot-sub"></div>
+    </div>
+    <div class="tile">
+      <div class="label">Time to settlement</div>
+      <div class="value" id="t-tau">–</div>
+      <div class="sub" id="t-tau-sub"></div>
+    </div>
+    <div class="tile">
+      <div class="label">Realized vol, Coinbase 1m</div>
+      <div class="value" id="t-rv">–</div>
+      <div class="sub" id="t-rv-sub"></div>
+    </div>
+  </section>
+
+  <section class="card" aria-labelledby="h-iv">
+    <div class="card-head">
+      <div>
+        <h2 id="h-iv">Implied volatility (annualized)</h2>
+        <div class="subtitle" id="iv-subtitle">From the Up-contract midpoint; shaded range = IV at the best bid and best ask</div>
+      </div>
+      <div class="legend" id="iv-legend">
+        <span><svg viewBox="0 0 18 10" aria-hidden="true"><line x1="1" y1="5" x2="17" y2="5" stroke="var(--series-1)" stroke-width="2" stroke-linecap="round"/></svg>Live, 1 s</span>
+        <span><svg viewBox="0 0 18 10" aria-hidden="true"><circle cx="9" cy="5" r="4" fill="var(--series-1)"/></svg>Backfill, 1 min</span>
+        <span><svg viewBox="0 0 18 10" aria-hidden="true"><rect x="1" y="1" width="16" height="8" rx="2" fill="var(--series-1-wash)"/></svg>Bid–ask IV range</span>
+        <span><svg viewBox="0 0 18 10" aria-hidden="true"><line x1="1" y1="5" x2="17" y2="5" stroke="var(--text-secondary)" stroke-width="1.5" stroke-dasharray="4 3"/></svg>Realized vol, 1 h</span>
+        <span><svg viewBox="0 0 18 10" aria-hidden="true"><line x1="5" y1="2" x2="5" y2="9" stroke="var(--text-secondary)"/><line x1="9" y1="2" x2="9" y2="9" stroke="var(--text-secondary)"/><line x1="13" y1="2" x2="13" y2="9" stroke="var(--text-secondary)"/></svg>No Black-Scholes IV</span>
+      </div>
+    </div>
+    <div class="chart" id="c-iv"></div>
+    <div class="clip-note" id="iv-clip"></div>
+  </section>
+
+  <section class="card" aria-labelledby="h-mid">
+    <div class="card-head">
+      <div>
+        <h2 id="h-mid">Up contract price</h2>
+        <div class="subtitle">Midpoint of best bid and ask (line); shaded range = bid to ask</div>
+      </div>
+    </div>
+    <div class="chart" id="c-mid"></div>
+  </section>
+
+  <section class="card" aria-labelledby="h-mny">
+    <div class="card-head">
+      <div>
+        <h2 id="h-mny">Spot minus price to beat</h2>
+        <div class="subtitle" id="mny-subtitle">S − K in dollars, using the selected spot source</div>
+      </div>
+    </div>
+    <div class="chart" id="c-mny"></div>
+  </section>
+
+  <div class="tooltip" id="tooltip" role="tooltip"></div>
+
+  <details class="panel" id="tables">
+    <summary>Table view</summary>
+    <h3>Windows</h3>
+    <div class="table-wrap"><table id="tbl-windows"></table></div>
+    <h3>Latest observations</h3>
+    <div class="table-wrap"><table id="tbl-obs"></table></div>
+  </details>
+  </div>
+
+  <div id="view-surf" role="tabpanel" aria-labelledby="tab-surf" hidden>
+    <section class="tiles tiles-4" aria-label="Surface checks">
+      <div class="tile">
+        <div class="label">Bumps and dents</div>
+        <div class="value status-value" id="s-bump">–</div>
+        <div class="sub" id="s-bump-sub"></div>
+      </div>
+      <div class="tile">
+        <div class="label" id="s-arb-label">No-arbitrage: price falls with strike</div>
+        <div class="value status-value" id="s-arb">–</div>
+        <div class="sub" id="s-arb-sub"></div>
+      </div>
+      <div class="tile">
+        <div class="label" id="s-5m-label">5m contract vs surface</div>
+        <div class="value" id="s-5m">–</div>
+        <div class="sub" id="s-5m-sub"></div>
+      </div>
+      <div class="tile">
+        <div class="label" id="s-pts-label">Points on the surface</div>
+        <div class="value" id="s-pts">–</div>
+        <div class="sub" id="s-pts-sub"></div>
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="h-3d">
+      <div class="card-head">
+        <div>
+          <h2 id="h-3d">Implied volatility surface</h2>
+          <div class="subtitle" id="s3d-subtitle"></div>
+        </div>
+        <div class="view-presets">
+          <span class="seg" id="s3d-view" aria-label="Camera">
+            <button data-v="3d" aria-pressed="true">3D</button>
+            <button data-v="smile" aria-pressed="false">Along expiry</button>
+            <button data-v="term" aria-pressed="false">Along moneyness</button>
+            <button data-v="top" aria-pressed="false">From above</button>
+          </span>
+        </div>
+      </div>
+      <div class="legend" id="s3d-legend"></div>
+      <div class="surf3d" id="s3d"></div>
+      <div class="clip-note" id="s3d-note"></div>
+    </section>
+
+    <div class="grid-2">
+      <section class="card" aria-labelledby="h-sa">
+        <h2 id="h-sa">Smile</h2>
+        <div class="subtitle" id="sa-subtitle"></div>
+        <div class="legend" id="sa-legend"></div>
+        <div class="chart" id="c-sa"></div>
+      </section>
+      <section class="card" aria-labelledby="h-sb">
+        <h2 id="h-sb">Term structure</h2>
+        <div class="subtitle" id="sb-subtitle"></div>
+        <div class="legend" id="sb-legend"></div>
+        <div class="chart" id="c-sb"></div>
+      </section>
+      <section class="card" aria-labelledby="h-sc">
+        <h2 id="h-sc">Bump and dent check</h2>
+        <div class="subtitle" id="sc-subtitle"></div>
+        <div class="legend" id="sc-legend"></div>
+        <div class="chart" id="c-sc"></div>
+      </section>
+      <section class="card" aria-labelledby="h-sd">
+        <h2 id="h-sd">Implied probability by strike</h2>
+        <div class="subtitle" id="sd-subtitle"></div>
+        <div class="legend" id="sd-legend"></div>
+        <div class="chart" id="c-sd"></div>
+      </section>
+    </div>
+
+    <details class="panel" id="surf-tables">
+      <summary>Table view</summary>
+      <div class="table-wrap"><table id="tbl-surf"></table></div>
+    </details>
+  </div>
+
+  <details class="panel method">
+    <summary>Method</summary>
+    <p>Each “BTC Up or Down 5m” market pays $1 to the Up side if the Bitcoin settlement value at the window end is at or above the value at the window start (the <em>price to beat</em>, K). Both values are the mean of the 60 one-second prints of CF Benchmarks’ BRTI in the minute before each time. In Black-Scholes, with the interest rate set to zero (it is negligible over five minutes), that payoff is a cash-or-nothing digital call:</p>
+    <code class="formula">P = N(d₂),   d₂ = [ ln(S/K) − σ²τ/2 ] / (σ√τ),   τ = (window end − now) / 365 days</code>
+    <p>Setting P to the market midpoint ((bid + ask)/2) and solving for σ gives the implied volatility. With x = N⁻¹(P), m = ln(S/K) and s = σ√τ, the equation is the quadratic s²/2 + x·s − m = 0, so the solution is exact:</p>
+    <code class="formula">S &gt; K:  s = −x + √(x² + 2m)       S &lt; K:  s = −x − √(x² + 2m)  (low-volatility root)      σ = s / √τ</code>
+    <p><strong>When there is no IV.</strong> If spot is above K but Up trades below 50¢, or below K with Up above 50¢, the midpoint and spot disagree on direction. Black-Scholes can only match that through the tiny −σ²τ/2 drift term, with absurd volatility, or not at all. Those seconds appear as ticks along the bottom of the IV chart. IV is also undefined exactly at the money, where a digital’s vega is zero. Close to that point, and in the last seconds of a window, a one-cent tick or a few dollars of spot error can move IV a lot. The shaded bid–ask IV range shows the tick part.</p>
+    <p><strong>Spot sources.</strong> The market settles on CF Benchmarks’ BRTI. The Polymarket US gateway publishes two BRTI series. Its 1-second series is the <em>trailing 60-second average</em>, about 30 seconds behind spot; it equals the price to beat exactly at the window start. Its 1-minute series holds raw BRTI prints. The in-progress minute’s close is the latest print, so polling it every second gives the settlement index itself, about 1–2 seconds behind. That is the default S. “Coinbase + BRTI basis” adds the BRTI − Coinbase gap, averaged over the last 30 seconds, to live Coinbase BTC-USD. That is a slightly lower-latency estimate of the index. “Coinbase mid” uses Coinbase alone.</p>
+    <p><strong>Settlement-averaging model (optional).</strong> Because the close is a 60-second average, less variance remains than τ implies. This option uses the moment-matched lognormal approximation: before the final minute, τ_eff = (T − 60s − t) + 60s/3. Inside the final minute the part of the average already observed is fixed: F = (known average × elapsed + S × remaining)/60, and τ_eff = f²·remaining/3 with f = S×remaining/(60F). This raises IV relative to the textbook digital. The gap is about 7% at the window open and grows toward the close.</p>
+    <p><strong>Data.</strong> Recorded once a second by the local server from the public Polymarket US gateway (BBO, market terms, live BRTI) and the Coinbase Exchange feed. Windows before the server started are backfilled at one-minute resolution from Polymarket’s price history (Yes display price = best ask; 1 − No display price = best bid) the exchange’s 1-minute BRTI closes (the index at each minute mark), and Coinbase one-minute candles. They are noisier than the live 1-second record because the quote and spot snapshots are not taken at exactly the same instant. Realized volatility uses squared one-minute Coinbase log returns, annualized over 525,600 minutes.</p>
+    <h3>Volatility surface</h3>
+    <p><strong>Live surface.</strong> Every BTC contract on Polymarket US is a digital option on the same index and settlement rule (a 60-second BRTI average): the 5m, 15m, 1h and 1d Up/Down windows (one strike each, the price to beat) and the hourly, daily and weekly Above/Below ladders (many strikes, one expiry each). The server discovers them once a minute and fetches each live quote, stamping it with the BRTI at that moment. Each quote’s IV is computed with the same Black-Scholes digital inversion. Points are placed at standardized moneyness z = ln(K/S)/√τ, which puts a 5-minute and a 1-week strike on the same scale, and at log expiry.</p>
+    <p><strong>Which quotes count.</strong> Both sides of the book must be present, the mid between 3¢ and 97¢ (outside that a 1¢ tick dominates), the spread at most 10¢, and the IV must stay defined when spot moves by ±2 s of typical motion. Each point’s <em>tolerance</em> combines half its bid–ask IV range with the IV change from that spot-timing uncertainty. Near the money the second part dominates for short expiries: digital vega vanishes at the money.</p>
+    <p><strong>Bump and dent test.</strong> A strike inside a ladder is compared with the straight line between its two neighbouring strikes at the same expiry; Up/Down contracts that share that expiry join the ladder. The residual is divided by the point’s tolerance plus its neighbours’ tolerances (weighted by distance). |residual| &gt; 1 means no straight line through the neighbours’ bid–ask ranges reaches this strike’s range: a bump (above) or dent (below) the spread cannot explain. Flagged points are removed from their neighbours’ references and the test is repeated, so one real bump does not make its neighbours look like dents. Ladder end strikes cannot be tested. The 5m and 15m contracts are alone at their expiries, so they are compared with the smooth surface refitted without them and must miss by twice their tolerance. That test is weaker and depends on the model.</p>
+    <p><strong>Smooth reference surface.</strong> A weighted least-squares fit (weights 1/tolerance²): IV = a₀ + a₁L + a₂L² + (b₀ + b₁L)·z + (c₀ + c₁L)·z², with L = log₁₀ τ in seconds. It is a quadratic smile whose level, skew and curvature drift with expiry. It is drawn only where there are quotes nearby. It is the visual reference for the 3D view and the term-structure chart; the bump test itself uses only neighbouring strikes.</p>
+    <p><strong>No-arbitrage.</strong> A digital call can never be worth more at a higher strike. Adjacent strikes at the same expiry are checked: a higher strike’s bid above a lower strike’s ask is a tradeable violation; inverted mids alone are a soft one.</p>
+    <p><strong>5-minute history surface.</strong> Every recorded live second of the 5m contract that passes the quote filters (two-sided, mid 3–97¢, spread ≤ 10¢) is placed by time left. Single 5m quotes near the money are rarely resolvable on their own (±2 s of spot timing moves their IV by 10–20 points), so the history surface relies on aggregation instead of the per-quote conditioning screen. (30 s bins) and standardized moneyness (0.25-wide bins). Seconds within one window are strongly correlated, so each window contributes one median per cell. Cells are shown from 3 windows and tested from 8. A cell is flagged if it differs from a local quadratic through its neighbouring cells by more than 3.5 standard errors (the many-cell threshold); flagged cells are removed from their neighbours’ references the same way.</p>
+    <p><strong>Caveat.</strong> This is digital-implied volatility: the σ that makes N(d₂) equal each digital’s price. When the market has skew, it differs from the vanilla-option IV and becomes ill-conditioned close to the money. There its tolerance is wide and some strikes are excluded.</p>
+  </details>
+
+  <footer id="footer">Not investment advice. Prices from the Polymarket US public API and Coinbase Exchange. Times shown in your local time zone.</footer>
+</main>
+<script type="module" src="/app.js"></script>
+</body>
+</html>
