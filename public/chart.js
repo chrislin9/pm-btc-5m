@@ -58,7 +58,9 @@ export class TimeChart {
   y(v) { const { top, bottom } = this.margin; const [a, b] = this.data.yDomain; return top + (1 - (v - a) / (b - a)) * (this.height - top - bottom); }
 
   // data: { xMin, xMax, yDomain:[a,b], yTicks?, lines:[[[t,v],...]], thinLines, dots:[[t,v]], bands:[[[t,lo,hi],...]],
-  //         refs:[{y,label}], rug:[t], endLabel:{t,v,text}, emptyText }
+  //         refs:[{y,label}], rug:[t], endLabel:{t,v,text}, emptyText,
+  //         series:[{segs:[[[t,v],...]], color, dash, width}]  (extra coloured lines),
+  //         colorBands:[{segs:[[[t,lo,hi],...]], color}], shades:[{t0,t1,label}] (regime spans) }
   render(data) {
     this.data = data;
     const svg = this.svg;
@@ -90,6 +92,19 @@ export class TimeChart {
     const plot = el('g', { 'clip-path': `url(#${this.clipId})` }, svg);
     const pxW = W - m.left - m.right;
 
+    for (const sh of data.shades || []) {
+      const x0 = Math.max(m.left, this.x(sh.t0)), x1 = Math.min(W - m.right, this.x(sh.t1));
+      if (x1 <= x0) continue;
+      el('rect', { class: 'regime-shade', x: x0, y: m.top, width: x1 - x0, height: H - m.top - m.bottom }, plot);
+      if (sh.label && x1 - x0 > 60) el('text', { class: 'regime-shade-label', x: x0 + 4, y: m.top + 11 }, svg).textContent = sh.label;
+    }
+    for (const cb of data.colorBands || []) for (const band of cb.segs) {
+      if (band.length < 2) continue;
+      const top = band.map(([t, , hi]) => `${this.x(t).toFixed(1)},${this.y(hi).toFixed(1)}`);
+      const bot = band.slice().reverse().map(([t, lo]) => `${this.x(t).toFixed(1)},${this.y(lo).toFixed(1)}`);
+      el('path', { d: `M${top.join('L')}L${bot.join('L')}Z`, style: `fill:${cb.color};stroke:none` }, plot);
+    }
+
     for (const band of data.bands || []) {
       if (band.length < 2) continue;
       const top = band.map(([t, , hi]) => `${this.x(t).toFixed(1)},${this.y(hi).toFixed(1)}`);
@@ -111,6 +126,10 @@ export class TimeChart {
     }
     for (const seg of data.thinLines || []) this.#line(plot, seg, pxW, 'series-line thin');
     for (const seg of data.lines || []) this.#line(plot, seg, pxW, 'series-line');
+    for (const sr of data.series || []) for (const seg of sr.segs) {
+      const path = this.#line(plot, seg, pxW, 'series-line');
+      if (path) path.setAttribute('style', `stroke:${sr.color};stroke-width:${sr.width || 2}${sr.dash ? `;stroke-dasharray:${sr.dash}` : ''}`);
+    }
     for (const [t, v] of data.dots || []) el('circle', { class: 'series-dot', cx: this.x(t), cy: this.y(v), r: 4 }, plot);
     if (data.rug?.length) {
       const g = el('g', {}, svg);
@@ -159,7 +178,7 @@ export class TimeChart {
     } else {
       d = pts.map(([t, v], i) => `${i ? 'L' : 'M'}${this.x(t).toFixed(1)},${this.y(v).toFixed(1)}`).join('');
     }
-    el('path', { class: cls, d }, parent);
+    return el('path', { class: cls, d }, parent);
   }
 
   showCrosshair(t, v) {

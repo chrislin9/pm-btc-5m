@@ -1,6 +1,9 @@
 import { computeObservation, SETTLE_AVG_SEC } from '/lib/bs.js';
 import { TimeChart, niceTicks } from '/chart.js';
 import { initSurfaceView } from '/surface-view.js';
+import { initFinalMinute } from '/final-minute.js';
+import { initPricingView } from '/pricing-view.js';
+import { FeatureBuilder } from '/lib/pricing.js';
 
 // ------------------------------------------------------------ state
 const S = {
@@ -12,6 +15,8 @@ const S = {
   connected: false,
   settings: { range: 'window', source: 'brti', model: 'bs', yscale: 'robust', view: 'ts', ...JSON.parse(localStorage.getItem('iv-settings') || '{}') },
   hoverIdx: null,
+  fb: new FeatureBuilder(), // per-second pricing features (lib/pricing.js)
+  calibration: null, // market-maker fit from the server
 };
 const $ = (id) => document.getElementById(id);
 
@@ -66,6 +71,8 @@ function derive(i) {
 
 function recomputeAll() {
   S.derived = S.samples.map((_, i) => derive(i));
+  S.fb = new FeatureBuilder();
+  for (const s of S.samples) S.fb.push(s);
 }
 
 // ------------------------------------------------------------ data loading
@@ -89,6 +96,7 @@ async function loadState() {
   S.windows = new Map(j.windows.map((w) => [w.slug, w]));
   S.rv = j.rv;
   S.status = j.status;
+  S.calibration = j.calibration || null;
   S.clockSkew = Date.now() - j.now;
   recomputeAll();
   renderAll();
@@ -104,12 +112,14 @@ function connect() {
     if (last && s.t <= last.t) return mergeSamples([s]), scheduleRender();
     S.samples.push(s);
     S.derived.push(derive(S.samples.length - 1));
+    S.fb.push(s);
     scheduleRender();
   });
   es.addEventListener('window', (e) => { const w = JSON.parse(e.data); S.windows.set(w.slug, w); scheduleRender(); });
   es.addEventListener('rv', (e) => { S.rv = JSON.parse(e.data); scheduleRender(); });
   es.addEventListener('status', (e) => { S.status = JSON.parse(e.data); renderConn(); });
   es.addEventListener('reload', () => loadState());
+  es.addEventListener('calibration', (e) => { S.calibration = JSON.parse(e.data); pricingView.calibrationChanged(); scheduleRender(); });
   es.addEventListener('surface', (e) => surfaceView.setSnapshot(JSON.parse(e.data)));
 }
 
@@ -545,13 +555,18 @@ function renderAll() {
   renderConn();
   surfaceView.render();
   if (S.settings.view !== 'ts') return;
+  pricingView.render(viewRange());
   renderCharts();
   renderTiles();
+  finalMinute.render();
   if (Date.now() - lastTableRender > 2000) { lastTableRender = Date.now(); renderTables(); }
 }
 
 // ------------------------------------------------------------ boot
 const surfaceView = initSurfaceView({ getSettings: () => S.settings, getHistory: () => ({ samples: S.samples, derived: S.derived }) });
+
+const pricingView = initPricingView({ getState: () => S, viewRange });
+const finalMinute = initFinalMinute({ getState: () => S, spotFor, saveSettings: () => saveSettings() });
 
 function setView(v) {
   S.settings.view = v;
@@ -580,7 +595,7 @@ bindSelect('model', 'model');
 initTheme();
 $('csv').addEventListener('click', downloadCsv);
 $('tables').addEventListener('toggle', () => { lastTableRender = 0; renderTables(); });
-setInterval(() => S.settings.view === 'ts' && renderTiles(), 1000); // countdown keeps ticking between samples
+setInterval(() => { if (S.settings.view === 'ts') { renderTiles(); pricingView.renderRegime(); } }, 1000); // countdown keeps ticking between samples
 setView(S.settings.view || 'ts');
 loadState().then(connect).catch((e) => {
   $('t-iv-sub').textContent = `Could not reach the local server: ${e.message}`;

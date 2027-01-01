@@ -24,6 +24,50 @@ Environment variables: `PORT` (8000), `HOST` (127.0.0.1), `BACKFILL_HOURS` (2, m
 * Stat tiles, a table view (per-window summary and latest observations), and CSV export.
 * Controls: range (this window / 15 min / 1 hour / all), spot source, model, IV axis scale.
 
+## Pricing regimes and the market-maker fit
+
+The time-series tab opens with a **regime banner**: a 5-minute timeline split at T−60 s with a moving
+"now" marker. It says which calculation is in use, and the matching card is outlined while the other is dimmed.
+
+One forecast of the 60-print settlement average covers both regimes (`lib/pricing.js`, `settlementGap`):
+
+* **Regime 1, minutes 0–4.** No settlement print exists yet, so F = S and sd² = σ²S²(τ − 40.5 s)/year. That is
+  exactly the textbook digital option with τ replaced by τ_eff = τ − 40.5 s. The averaging changes the clock, not the
+  formula. The trailing 60 s average is shown but not used (it is how K was set).
+* **Regime 2, final minute.** The fixed prints enter F, as described below.
+
+**Market vs model.** Current Up and Down bid/ask/mid from the book, and the YES price from three models: textbook,
+our settlement-aware model, and the market-maker fit. Charts plot market mid (with bid–ask band) against the models
+over the selected range, plus model − mid in cents, with final minutes shaded. A table gives RMSE, bias and
+share of seconds inside the spread for each regime.
+
+**Replicating the market makers.** The server fits a ladder of models to the recorded mids every 2 minutes in a
+worker thread (`lib/calibrate-worker.js`). Each step adds one ingredient:
+textbook → settlement averaging → σ estimator and scale → latency lead (−3…+6 s in 0.5 s steps, interpolated)
+and spot source → Student-t tails → index uncertainty c (sd² += c²) → final-minute σ multiplier and a refinement
+pass. Holdout columns fit on the older 70% of windows and score the newest 30%. The card turns the
+fitted parameters into a plain-language account of how the market makers price, and adds a calibration curve and
+error by time left. `node scripts/calibrate.js` prints the same ladder from `data/samples.jsonl`.
+
+## Final minute: expected YES price
+
+The time-series tab has a card that prices the YES contract from the settlement rule itself: the mean of the
+60 one-second BRTI prints at T−60 … T−1 s.
+
+* **Average determined.** n of 60 prints are fixed, and their mean is Ā. m = 60 − n are still to come.
+* **Required average.** The remaining prints must average R* = (60K − n·Ā)/m for YES. The card shows R* − K
+  (how far from the strike each remaining print must sit on average) and R* − S (the move needed from spot).
+* **Likelihood.** Under a driftless random walk with σ₁ = S·σ/√year dollars per √s, the mean of the
+  remaining prints is normal around S with Var = σ₁²·[g + (m+1)(2m+1)/(6m)]. Here g is the wait before the averaging
+  starts. P(YES) = N((S − R*)/sd) is the expected YES price.
+* **σ choices.** Realized from 1 s BRTI prints (10 min), from Coinbase 15 min or 1 h, or the averaging-model IV
+  at T−60 s, all shown side by side. The σ that reproduces the market mid is backed out too.
+* **Worked calculation.** Every step is shown with the live numbers plugged in. Charts show model vs market and
+  known/required averages through the final minute. Outside the final minute they replay the last one and
+  compare the recorded average with the official settlement.
+
+Math: `lib/settle.js`, tests: `test/settle.test.js` (brute-force variance sum, Monte Carlo of the 1 s path).
+
 ## Volatility surface tab
 
 **Live: all BTC contracts.** Every BTC digital on Polymarket US settles on the same
@@ -112,9 +156,14 @@ average** of the BRTI: at T−1 s it equals the price to beat exactly, and it ru
 
 * `lib/surface.js`: surface points, quote filters, the smooth fit, bump/dent tests,
   monotonicity and history binning.
+* `lib/settle.js`: final-minute settlement-average forecast and 1 s realized vol.
+* `lib/pricing.js`: both pricing regimes, per-second features, model specs and the market-maker calibration;
+  `lib/calibrate-worker.js` runs it off the main thread; `scripts/calibrate.js` is the CLI report.
 * `lib/bs.js`: Black-Scholes digital pricing, the closed-form IV inversion, and the
   averaging model. Shared by the server, the tests and the browser.
 * `server.js`: 1 Hz recorder (appends to `data/samples.jsonl`), backfill, SSE stream, static files.
 * `public/`: the UI: `app.js`, `chart.js` (time series), `surface-view.js`, `surface3d.js`
-  (canvas 3D), `xychart.js` (numeric XY charts) and `styles.css`. All dependency-free.
-* `test/bs.test.js`, `test/surface.test.js`: math and surface-diagnostic tests.
+  (canvas 3D), `final-minute.js` (final-minute card), `pricing-view.js` (regime banner, market vs model,
+  regime 1 and market-maker cards), `xychart.js` (numeric XY charts) and `styles.css`. All dependency-free.
+* `test/bs.test.js`, `test/settle.test.js`, `test/pricing.test.js`, `test/surface.test.js`: math, settlement,
+  pricing/calibration (recovers a planted market-maker model) and surface-diagnostic tests.

@@ -14,6 +14,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { Worker } from 'node:worker_threads';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 8000);
@@ -512,13 +513,33 @@ async function surfaceLoop() {
   }
 }
 
+// ---------------------------------------------------------------- model calibration (worker thread)
+// Fits the pricing-model ladder (lib/pricing.js) to the recorded market mids
+// every couple of minutes. It runs in a worker so the 1 Hz sampler never stalls.
+let calibration = { ok: false, reason: 'not run yet' };
+let calWorker = null, calBusy = false;
+function runCalibration() {
+  if (calBusy) return;
+  calBusy = true;
+  calWorker ||= new Worker(new URL('./lib/calibrate-worker.js', import.meta.url));
+  calWorker.removeAllListeners('message');
+  calWorker.once('message', (res) => {
+    calBusy = false;
+    calibration = res;
+    broadcast('calibration', calibration);
+    log(res.ok ? `calibration: ${res.n} s in ${res.windows} windows, ${res.computeMs} ms` : `calibration: ${res.reason}`);
+  });
+  calWorker.once('error', (e) => { calBusy = false; calWorker = null; calibration = { ok: false, reason: `worker error: ${e.message}` }; });
+  calWorker.postMessage({ samples: samples.filter((s) => s.src === 'live'), opts: { maxLead: 6 } });
+}
+
 // ---------------------------------------------------------------- HTTP
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
 
 function serveStatic(req, res, pathname) {
   let file;
   if (pathname === '/') file = path.join(ROOT, 'public', 'index.html');
-  else if (/^\/lib\/(bs|surface)\.js$/.test(pathname)) file = path.join(ROOT, pathname);
+  else if (/^\/lib\/(bs|surface|settle|pricing)\.js$/.test(pathname)) file = path.join(ROOT, pathname);
   else file = path.join(ROOT, 'public', path.normalize(pathname).replace(/^(\.\.[/\\])+/, ''));
   if (!file.startsWith(path.join(ROOT, 'public')) && !file.startsWith(path.join(ROOT, 'lib'))) {
     res.writeHead(403).end();
@@ -541,6 +562,7 @@ const server = http.createServer((req, res) => {
       windows: [...windows.values()],
       rv,
       status,
+      calibration,
     });
     res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
     return res.end(body);
@@ -555,6 +577,10 @@ const server = http.createServer((req, res) => {
     clients.add(res);
     req.on('close', () => clients.delete(res));
     return;
+  }
+  if (u.pathname === '/api/calibration') {
+    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+    return res.end(JSON.stringify(calibration));
   }
   if (u.pathname === '/api/status') {
     res.writeHead(200, { 'content-type': 'application/json' });
@@ -572,5 +598,7 @@ pollRealized();
 settleLoop();
 samplerLoop();
 setTimeout(surfaceLoop, 3000);
+setTimeout(runCalibration, 5000);
+setInterval(runCalibration, 120000);
 setTimeout(() => backfill().catch((e) => (status.backfill = `failed: ${e.message}`)), 1500);
 server.listen(PORT, HOST, () => log(`BTC 5m IV app on http://${HOST}:${PORT}`));

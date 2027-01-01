@@ -92,6 +92,169 @@
     </div>
   </section>
 
+  <section class="regime" aria-labelledby="rg-title">
+    <div class="regime-head">
+      <h2 id="rg-title">Pricing regime</h2>
+      <div class="regime-text" id="rg-text" aria-live="polite"></div>
+    </div>
+    <div class="regime-track" role="img" id="rg-track" aria-label="Position in the 5-minute window">
+      <div class="regime-seg" id="rg-1"><span class="rg-name">Regime 1 · minutes 0–4</span><span class="rg-desc">Digital option on spot, clock shortened by 40.5 s</span></div>
+      <div class="regime-seg" id="rg-2"><span class="rg-name">Regime 2 · final minute</span><span class="rg-desc">Part of the average already fixed</span></div>
+      <div class="regime-now" id="rg-now"></div>
+    </div>
+    <div class="regime-formula" id="rg-formula"></div>
+  </section>
+
+  <section class="card" aria-labelledby="h-mm">
+    <div class="card-head">
+      <div>
+        <h2 id="h-mm">Market prices vs our models</h2>
+        <div class="subtitle">What other traders are quoting for the contracts, and what each model says the YES contract should cost</div>
+      </div>
+    </div>
+    <div class="grid-2 mm-top">
+      <div>
+        <h3>Contracts on the book</h3>
+        <div class="table-wrap"><table id="mm-quotes"></table></div>
+        <p class="fm-note" id="mm-quotes-note"></p>
+      </div>
+      <div>
+        <h3>What the YES contract should cost now</h3>
+        <div class="table-wrap"><table id="mm-models"></table></div>
+        <p class="fm-note" id="mm-models-note"></p>
+      </div>
+    </div>
+    <h3>YES price over time: market vs models</h3>
+    <div class="legend" id="mm-legend"></div>
+    <div class="chart" id="c-mm"></div>
+    <h3>How far off we are: model − market mid</h3>
+    <div class="legend" id="err-legend"></div>
+    <div class="chart" id="c-err"></div>
+    <h3>Tracking error over the selected range</h3>
+    <div class="table-wrap"><table id="mm-stats"></table></div>
+    <p class="fm-note" id="mm-stats-note"></p>
+  </section>
+
+  <section class="card regime-card" id="r1-card" aria-labelledby="h-r1">
+    <div class="card-head">
+      <div>
+        <h2 id="h-r1">Regime 1, minutes 0–4: a digital option on spot</h2>
+        <div class="subtitle" id="r1-subtitle"></div>
+      </div>
+      <span class="regime-pill" id="r1-pill"></span>
+    </div>
+    <div class="fm-tiles">
+      <div class="tile"><div class="label">Current price (S)</div><div class="value" id="r1-s">–</div><div class="sub" id="r1-s-sub"></div></div>
+      <div class="tile"><div class="label">Average of the last 60 s</div><div class="value" id="r1-avg">–</div><div class="sub" id="r1-avg-sub"></div></div>
+      <div class="tile"><div class="label">Price to beat (K)</div><div class="value" id="r1-k">–</div><div class="sub" id="r1-k-sub"></div></div>
+      <div class="tile"><div class="label">Effective time left</div><div class="value" id="r1-tau">–</div><div class="sub" id="r1-tau-sub"></div></div>
+      <div class="tile"><div class="label">Volatility (σ)</div><div class="value" id="r1-sig">–</div><div class="sub" id="r1-sig-sub"></div></div>
+      <div class="tile"><div class="label">YES price: model vs market</div><div class="value" id="r1-p">–</div><div class="sub" id="r1-p-sub"></div></div>
+    </div>
+    <div class="grid-2 fm-calc">
+      <div>
+        <h3>Calculation, with the current numbers</h3>
+        <ol class="fm-steps" id="r1-steps"></ol>
+      </div>
+      <div>
+        <h3>Why this is just a digital option</h3>
+        <ol class="r1-why">
+          <li><strong>None of the 60 settlement prints exist yet.</strong> They are the BRTI at T−60 s … T−1 s. Over a few minutes the index has no predictable drift, so the best forecast of each of them is today’s price S. The forecast of their average is therefore S, the same as for a contract that settles on the spot.</li>
+          <li><strong>Averaging only removes variance.</strong> The average equals the price at T−60 s plus the average of the following minute’s moves. A 60-print average of a random walk carries (61·121)/(6·60) = 20.5 s of variance, not 60 s. Total variance = (τ − 61 s) + 20.5 s = <strong>τ − 40.5 s</strong>.</li>
+          <li><strong>So it is the textbook digital</strong>, P = N((S − K) / (σ·S·√τ_eff)), run on a clock 40.5 s shorter. The only change is τ → τ_eff. The textbook price, which settles on the spot at T, overstates the uncertainty by √(τ/τ_eff). That is +9% at 4:00 left and +72% at 1:01 left.</li>
+          <li><strong>The trailing 60 s average is not an input.</strong> It is what K was at the window open, and what settlement would be if the window ended now. It lags spot by about 30 s, so it doesn’t forecast prints that haven’t happened. It matters only once the final minute starts, when those prints begin to count (regime 2).</li>
+        </ol>
+        <div class="table-wrap"><table id="r1-compare"></table></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="card fm regime-card" id="r2-card" aria-labelledby="h-fm">
+    <div class="card-head">
+      <div>
+        <h2 id="h-fm">Regime 2, final minute: expected YES price from the 60-second settlement average</h2>
+        <div class="subtitle" id="fm-subtitle">Settlement = mean of the 60 one-second BRTI prints before the window end</div>
+      </div>
+      <label class="ctl fm-ctl">Volatility for the forecast
+        <span class="seg" id="fm-vol">
+          <button data-v="brti" aria-pressed="true">BRTI 1 s, 10 min</button>
+          <button data-v="rv15" aria-pressed="false">Coinbase 15 min</button>
+          <button data-v="rv60" aria-pressed="false">Coinbase 1 h</button>
+          <button data-v="implied" aria-pressed="false">Implied at T−60 s</button>
+          <button data-v="mm" aria-pressed="false">Market-maker fit</button>
+        </span>
+      </label>
+      <span class="regime-pill" id="r2-pill"></span>
+    </div>
+
+    <div class="fm-progress" aria-live="off">
+      <div class="fm-progress-label"><span>Average determined</span><strong id="fm-pct">–</strong></div>
+      <div class="fm-bar" role="progressbar" id="fm-bar" aria-label="Share of the settlement average already fixed" aria-valuemin="0" aria-valuemax="60" aria-valuenow="0">
+        <div class="fm-bar-fill" id="fm-bar-fill"></div>
+      </div>
+      <div class="fm-progress-sub" id="fm-pct-sub"></div>
+    </div>
+
+    <div class="fm-tiles">
+      <div class="tile"><div class="label">Expected YES price (model)</div><div class="value" id="fm-p">–</div><div class="sub" id="fm-p-sub"></div></div>
+      <div class="tile"><div class="label">Known average so far vs K</div><div class="value" id="fm-known">–</div><div class="sub" id="fm-known-sub"></div></div>
+      <div class="tile"><div class="label">Remaining prints must average</div><div class="value" id="fm-req">–</div><div class="sub" id="fm-req-sub"></div></div>
+      <div class="tile"><div class="label">Needed move from spot</div><div class="value" id="fm-move">–</div><div class="sub" id="fm-move-sub"></div></div>
+      <div class="tile"><div class="label">Chance the leader flips</div><div class="value" id="fm-flip">–</div><div class="sub" id="fm-flip-sub"></div></div>
+      <div class="tile"><div class="label">Volatility the market is pricing</div><div class="value" id="fm-mkt">–</div><div class="sub" id="fm-mkt-sub"></div></div>
+    </div>
+
+    <div class="grid-2 fm-calc">
+      <div>
+        <h3>Calculation, with the current numbers</h3>
+        <ol class="fm-steps" id="fm-steps"></ol>
+      </div>
+      <div>
+        <h3>Same calculation under each volatility</h3>
+        <div class="table-wrap"><table id="fm-sens"></table></div>
+        <p class="fm-note" id="fm-sens-note"></p>
+      </div>
+    </div>
+
+    <div class="grid-2 fm-charts">
+      <div>
+        <h3 id="fm-c1-title">YES price through the final minute</h3>
+        <div class="legend" id="fm-c1-legend"></div>
+        <div class="chart" id="c-fm-p"></div>
+      </div>
+      <div>
+        <h3 id="fm-c2-title">Averages vs the price to beat</h3>
+        <div class="legend" id="fm-c2-legend"></div>
+        <div class="chart" id="c-fm-d"></div>
+      </div>
+    </div>
+    <div class="clip-note" id="fm-chart-note"></div>
+  </section>
+
+  <section class="card" id="fit-card" aria-labelledby="h-fit">
+    <div class="card-head">
+      <div>
+        <h2 id="h-fit">Replicating the market makers</h2>
+        <div class="subtitle" id="fit-subtitle">Fitting the pricing formula to the recorded market mids, one ingredient at a time</div>
+      </div>
+    </div>
+    <div class="fit-framework" id="fit-framework"></div>
+    <div class="table-wrap"><table id="fit-ladder"></table></div>
+    <p class="fm-note" id="fit-note"></p>
+    <div class="grid-2 fm-charts">
+      <div>
+        <h3>Do traders track the model? Mean market mid per model-price bucket</h3>
+        <div class="legend" id="cal-legend"></div>
+        <div class="chart" id="c-cal"></div>
+      </div>
+      <div>
+        <h3>Tracking error by time left in the window</h3>
+        <div class="legend" id="ttl-legend"></div>
+        <div class="chart" id="c-ttl"></div>
+      </div>
+    </div>
+  </section>
+
   <section class="card" aria-labelledby="h-iv">
     <div class="card-head">
       <div>
@@ -129,6 +292,7 @@
     </div>
     <div class="chart" id="c-mny"></div>
   </section>
+
 
   <div class="tooltip" id="tooltip" role="tooltip"></div>
 
@@ -228,6 +392,31 @@
     <p><strong>Spot sources.</strong> The market settles on CF Benchmarks’ BRTI. The Polymarket US gateway publishes two BRTI series. Its 1-second series is the <em>trailing 60-second average</em>, about 30 seconds behind spot; it equals the price to beat exactly at the window start. Its 1-minute series holds raw BRTI prints. The in-progress minute’s close is the latest print, so polling it every second gives the settlement index itself, about 1–2 seconds behind. That is the default S. “Coinbase + BRTI basis” adds the BRTI − Coinbase gap, averaged over the last 30 seconds, to live Coinbase BTC-USD. That is a slightly lower-latency estimate of the index. “Coinbase mid” uses Coinbase alone.</p>
     <p><strong>Settlement-averaging model (optional).</strong> Because the close is a 60-second average, less variance remains than τ implies. This option uses the moment-matched lognormal approximation: before the final minute, τ_eff = (T − 60s − t) + 60s/3. Inside the final minute the part of the average already observed is fixed: F = (known average × elapsed + S × remaining)/60, and τ_eff = f²·remaining/3 with f = S×remaining/(60F). This raises IV relative to the textbook digital. The gap is about 7% at the window open and grows toward the close.</p>
     <p><strong>Data.</strong> Recorded once a second by the local server from the public Polymarket US gateway (BBO, market terms, live BRTI) and the Coinbase Exchange feed. Windows before the server started are backfilled at one-minute resolution from Polymarket’s price history (Yes display price = best ask; 1 − No display price = best bid) the exchange’s 1-minute BRTI closes (the index at each minute mark), and Coinbase one-minute candles. They are noisier than the live 1-second record because the quote and spot snapshots are not taken at exactly the same instant. Realized volatility uses squared one-minute Coinbase log returns, annualized over 525,600 minutes.</p>
+    <h3>Pricing regimes</h3>
+    <p>The settlement is the mean of 60 one-second BRTI prints at T−60 s … T−1 s. One forecast covers the whole window: settlement ~ (F, sd) with F = (n·Ā + m·S)/60 and sd = σ₁·√[g + (m+1)(2m+1)/(6m)]·m/60. Here n prints are fixed with mean Ā, m = 60 − n are to come, and g is the wait before the first of them. It takes two forms:</p>
+    <p><strong>Regime 1, minutes 0–4.</strong> n = 0, so F = S and sd² = σ₁²·(τ − 40.5 s). This is exactly the textbook digital option N((S − K)/(σ·S·√τ)) with τ replaced by τ_eff = τ − 40.5 s. The averaging changes the clock, not the formula. The trailing 60-s average is shown for reference (it is how K was set), but no future print depends on it.</p>
+    <p><strong>Regime 2, final minute.</strong> The fixed prints enter F, and the remaining variance shrinks as m³/3 (see below). The regime banner shows which one is active. The final minute is shaded in the market-vs-model charts.</p>
+    <h3>Replicating the market makers</h3>
+    <p>The market mid is taken as the better-informed price, and the formula is fitted to it by least squares. Only two-sided quotes with a spread of at most 5¢ are used. Each step adds one ingredient:</p>
+    <ol>
+      <li><strong>Textbook digital</strong>: settles on spot at T, σ = 15-minute EWMA of 1-second BRTI realized vol.</li>
+      <li><strong>Settlement averaging</strong>: the two regimes above.</li>
+      <li><strong>σ</strong>: which estimator (EWMA half-life 1, 5, 15 or 30 min, or a constant) and how much to scale it. A multiplier above 1 means the market charges for more uncertainty than recent moves show: a jump and adverse-selection cushion.</li>
+      <li><strong>Latency and spot source</strong>: the quote at t is priced from our data at t + L s, L from −3 to +6. A positive L means the market sees moves before we do: our BRTI reaches us 1–2 s late. A negative L means its quotes refresh more slowly than the price. BRTI, Coinbase + basis and Coinbase are all tried.</li>
+      <li><strong>Fat tails</strong>: a variance-matched Student-t (ν = 10, 6, 4, 3) instead of the normal.</li>
+      <li><strong>Final-minute σ</strong>: a separate multiplier, then the estimator and lead are re-picked with everything else fixed.</li>
+    </ol>
+    <p>Fit quality is RMSE and bias against the mid, plus the share of seconds the model lies inside the bid–ask. The holdout columns use parameters fitted only on older windows and scored on the newest 30%. That is the honest measure of how well we replicate the market. The server refits every 2 minutes in a worker thread. <code>node scripts/calibrate.js</code> prints the same report from <code>data/samples.jsonl</code>.</p>
+    <h3>Final minute: expected YES price</h3>
+    <p><strong>What is fixed.</strong> The settlement is the mean of the 60 one-second prints at T−60 s … T−1 s. At second t of the final minute, the n = t − (T−60) + 1 prints up to and including the current one are known; their mean is Ā. The other m = 60 − n are still to come. “Average determined” is n/60: each print carries 1/60 of the result, and a $1 move in spot now moves the settlement by m/60 dollars.</p>
+    <p><strong>What the rest must do.</strong> YES pays if (n·Ā + sum of remaining)/60 ≥ K, so the remaining prints must average at least</p>
+    <code class="formula">R* = (60·K − n·Ā) / m</code>
+    <p>R* − K is how far above (+) or below (−) the strike the remaining prints must sit on average. R* − S is the average move from the current spot that is needed. With few prints left R* can sit far from K: a small gap in the known average has to be made up by very few prints.</p>
+    <p><strong>How likely that is.</strong> Over a minute BTC is modelled as a driftless random walk in dollars with σ₁ = S·σ/√(31,536,000) dollars per √second. The remaining prints are points on one path that starts at S, so they are correlated. Their mean R is normal with mean S and</p>
+    <code class="formula">Var(R) = σ₁² · (1/m²) Σᵢ Σⱼ min(dᵢ, dⱼ) = σ₁² · [ g + (m+1)(2m+1)/(6m) ]      dⱼ = g + j seconds from now</code>
+    <p>Here g is the wait before the averaging starts (0 inside the final minute). Then P(YES) = P(R ≥ R*) = N((S − R*)/sd(R)) = N(−z). That is the expected price of the YES contract, since it pays $1 with that probability (r ≈ 0). It equals N((F − K)/sd(settlement)) with F = (n·Ā + m·S)/60. Unlike the lognormal averaging model above, this one is exact for the 1-second sampling, apart from normal vs lognormal, which is negligible over a minute. <code>test/settle.test.js</code> checks it against a Monte Carlo of the 1-second path.</p>
+    <p><strong>The volatility.</strong> σ is the only input that takes judgment, so the card shows every choice. <em>BRTI 1 s, 10 min</em>: realized from the recorded 1-second index prints, the series that settles, at the right horizon. Repeated polls stay unbiased because returns are summed over the time they span. <em>Coinbase 15 min / 1 h</em>: realized from 1-minute candles. <em>Implied at T−60 s</em>: the median averaging-model IV of this window over the 30 s before the final minute. The last table row runs the calculation backwards: the σ that makes the model equal the market mid. “Chance the leader flips” is the probability that the side ahead if spot stays put (F vs K) loses.</p>
+    <p><strong>Caveats.</strong> The BRTI reaches the server 1–2 s late, so the “current” print is slightly stale and the true uncertainty a little larger than shown in the final seconds. Missing seconds in the known part are filled with the recorded mean. The replay chart compares the recorded 60-print average with the official settlement, which checks both the timing and the data.</p>
     <h3>Volatility surface</h3>
     <p><strong>Live surface.</strong> Every BTC contract on Polymarket US is a digital option on the same index and settlement rule (a 60-second BRTI average): the 5m, 15m, 1h and 1d Up/Down windows (one strike each, the price to beat) and the hourly, daily and weekly Above/Below ladders (many strikes, one expiry each). The server discovers them once a minute and fetches each live quote, stamping it with the BRTI at that moment. Each quote’s IV is computed with the same Black-Scholes digital inversion. Points are placed at standardized moneyness z = ln(K/S)/√τ, which puts a 5-minute and a 1-week strike on the same scale, and at log expiry.</p>
     <p><strong>Which quotes count.</strong> Both sides of the book must be present, the mid between 3¢ and 97¢ (outside that a 1¢ tick dominates), the spread at most 10¢, and the IV must stay defined when spot moves by ±2 s of typical motion. Each point’s <em>tolerance</em> combines half its bid–ask IV range with the IV change from that spot-timing uncertainty. Near the money the second part dominates for short expiries: digital vega vanishes at the money.</p>
