@@ -1,4 +1,4 @@
-import { computeObservation, SETTLE_AVG_SEC } from '/lib/bs.js';
+import { computeObservation, digitalCall, finalMinuteStats, modelFairValue, settlementTerms, trailingVols, SECONDS_PER_YEAR, SETTLE_AVG_SEC } from '/lib/bs.js';
 import { TimeChart, niceTicks } from '/chart.js';
 import { initSurfaceView } from '/surface-view.js';
 
@@ -6,11 +6,12 @@ import { initSurfaceView } from '/surface-view.js';
 const S = {
   samples: [], // raw samples from the server, ascending t
   derived: [], // computed per sample for the current settings
+  trail: [], // per-sample trailing 15-min vol of the selected spot
   windows: new Map(),
   rv: null,
   status: {},
   connected: false,
-  settings: { range: 'window', source: 'brti', model: 'bs', yscale: 'robust', view: 'ts', ...JSON.parse(localStorage.getItem('iv-settings') || '{}') },
+  settings: { range: 'window', source: 'brti', model: 'bs', yscale: 'robust', view: 'ts', finalSigma: 'tr15', ...JSON.parse(localStorage.getItem('iv-settings') || '{}') },
   hoverIdx: null,
 };
 const $ = (id) => document.getElementById(id);
@@ -18,6 +19,7 @@ const $ = (id) => document.getElementById(id);
 // ------------------------------------------------------------ formatting
 const pct = (v, d = 1) => (v == null ? '–' : `${(v * 100).toFixed(d)}%`);
 const cents = (v, d = 1) => (v == null ? '–' : `${(v * 100).toFixed(d)}¢`);
+const signedCents = (v, d = 1) => (v == null ? '–' : `${v >= 0 ? '+' : '−'}${(Math.abs(v) * 100).toFixed(d)}¢`);
 const usd = (v, d = 2) => (v == null ? '–' : `$${v.toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d })}`);
 const signedUsd = (v) => (v == null ? '–' : `${v >= 0 ? '+' : '−'}$${Math.abs(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
 const hms = (t) => new Date(t).toLocaleTimeString([], { hour12: false });
@@ -43,30 +45,104 @@ function spotFor(s, source) {
   return { S: s.cb ?? null, used: 'cb' };
 }
 
+// mean of the recorded spot over [T-60s, t) within this window, or null
+// without enough coverage (backfill's 1-minute points never qualify)
+const knownAvgCache = new Map();
+function knownAvgFor(i, source) {
+  const ck = `${i}|${source}`;
+  if (knownAvgCache.has(ck)) return knownAvgCache.get(ck);
+  const s = S.samples[i];
+  const from = s.we - SETTLE_AVG_SEC * 1000;
+  let sum = 0, n = 0;
+  for (let j = i - 1; j >= 0 && S.samples[j].slug === s.slug && S.samples[j].t >= from; j--) {
+    const v = spotFor(S.samples[j], source).S;
+    if (v != null) { sum += v; n++; }
+  }
+  const need = (s.t - from) / 1000;
+  const avg = n >= Math.max(1, need * 0.8) ? sum / n : null;
+  knownAvgCache.set(ck, avg);
+  return avg;
+}
+
 function derive(i) {
   const s = S.samples[i];
   const { source, model } = S.settings;
   const sp = spotFor(s, source);
   let knownAvg = null;
   const nowSec = s.t / 1000, endSec = s.we / 1000;
-  if (model === 'avg' && endSec - nowSec < SETTLE_AVG_SEC) {
-    // mean of the recorded spot over [T-60s, t) within this window
-    const from = s.we - SETTLE_AVG_SEC * 1000;
-    let sum = 0, n = 0;
-    for (let j = i - 1; j >= 0 && S.samples[j].slug === s.slug && S.samples[j].t >= from; j--) {
-      const v = spotFor(S.samples[j], source).S;
-      if (v != null) { sum += v; n++; }
-    }
-    const need = (s.t - from) / 1000;
-    if (n >= Math.max(1, need * 0.8)) knownAvg = sum / n;
-  }
+  if (model === 'avg' && endSec - nowSec < SETTLE_AVG_SEC) knownAvg = knownAvgFor(i, source);
   const o = computeObservation({ bid: s.bid, ask: s.ask, S: sp.S, K: s.K, nowSec, endSec, model, knownAvg });
   return { ...o, S: sp.S, used: sp.used, tau: endSec - nowSec };
 }
 
 function recomputeAll() {
+  knownAvgCache.clear();
   S.derived = S.samples.map((_, i) => derive(i));
+  S.trail = trailingVols(
+    S.samples.map((s) => s.t),
+    S.samples.map((s) => spotFor(s, S.settings.source).S),
+  );
 }
+
+// trailing vol for one appended index (older indices never change under appends)
+function extendTrail(i) {
+  const t1 = S.samples[i].t;
+  const times = [], vals = [];
+  for (let j = i; j >= 0 && S.samples[j].t > t1 - 15 * 60 * 1000; j--) {
+    const v = spotFor(S.samples[j], S.settings.source).S;
+    if (v > 0) { times.push(S.samples[j].t); vals.push(v); }
+  }
+  times.reverse();
+  vals.reverse();
+  const r = trailingVols(times, vals);
+  return r.length ? r[r.length - 1] : null;
+}
+
+// ------------------------------------------------------------ model fair value
+// σ for the model pods and graphs. The server-RV options apply the current
+// value across all of history (a what-if); 'tr15' and 'iv' use each point's
+// own trailing vol / mid IV ('iv' reproduces the mid whenever the IV model
+// itself averages).
+function modelSigmaAt(i) {
+  const which = S.settings.finalSigma || 'tr15';
+  if (which === 'rv15') return S.rv?.rv15m ?? null;
+  if (which === 'rv60') return S.rv?.rv60m ?? null;
+  if (which === 'iv') return S.derived[i]?.iv ?? null;
+  return S.trail?.[i] ?? null;
+}
+function sigmaLabel() {
+  const which = S.settings.finalSigma || 'tr15';
+  if (which === 'rv15') return '15-minute realized vol';
+  if (which === 'rv60') return '1-hour realized vol';
+  if (which === 'iv') return 'mid IV';
+  return 'trailing 15-min vol';
+}
+function sigmaMissingHint() {
+  if (S.settings.finalSigma === 'iv') return 'No implied vol at the current quote — try a realized-vol source.';
+  if (S.settings.finalSigma === 'tr15') return 'Trailing vol is still warming up — needs a minute of prints.';
+  return 'Realized vol is still loading.';
+}
+
+// averaging-aware digital in both regimes; null without σ/spot/strike or
+// without 1-second prints inside the final minute
+function modelValue(i) {
+  const s = S.samples[i], d = S.derived[i];
+  const sigma = modelSigmaAt(i);
+  if (!(sigma > 0) || d.S == null || !(s.K > 0)) return null;
+  const nowSec = s.t / 1000, endSec = s.we / 1000;
+  if (!(endSec - nowSec > 0)) return null;
+  let knownAvg = null;
+  if (endSec - nowSec < SETTLE_AVG_SEC) {
+    if (s.src !== 'live') return null;
+    knownAvg = knownAvgFor(i, S.settings.source);
+    if (knownAvg == null) return null;
+  }
+  return modelFairValue({ S: d.S, K: s.K, sigmaAnn: sigma, nowSec, endSec, knownAvg }).price;
+}
+const devValue = (i) => {
+  const m = modelValue(i), mid = S.derived[i]?.mid;
+  return m == null || mid == null ? null : m - mid;
+};
 
 // ------------------------------------------------------------ data loading
 function mergeSamples(list) {
@@ -104,6 +180,7 @@ function connect() {
     if (last && s.t <= last.t) return mergeSamples([s]), scheduleRender();
     S.samples.push(s);
     S.derived.push(derive(S.samples.length - 1));
+    S.trail.push(extendTrail(S.samples.length - 1));
     scheduleRender();
   });
   es.addEventListener('window', (e) => { const w = JSON.parse(e.data); S.windows.set(w.slug, w); scheduleRender(); });
@@ -176,6 +253,11 @@ function makeCharts() {
   charts.mny = new TimeChart($('c-mny'), {
     ...common, height: 180, label: 'Spot minus price to beat over time',
     yFormat: (v) => `${v < 0 ? '−' : v > 0 ? '+' : ''}$${Math.abs(v) >= 1000 ? `${(Math.abs(v) / 1000).toFixed(1)}K` : Math.abs(v).toFixed(Math.abs(v) < 10 && v % 1 ? 1 : 0)}`,
+  });
+  charts.model = new TimeChart($('c-model'), { ...common, height: 180, label: 'Model fair value versus market mid over time', yFormat: (v) => `${Math.round(v * 100)}¢` });
+  charts.dev = new TimeChart($('c-dev'), {
+    ...common, height: 140, label: 'Model minus market deviation over time',
+    yFormat: (v) => `${v < 0 ? '−' : '+'}${Math.abs(v * 100).toFixed(Math.abs(v * 100) < 10 && v % 1 ? 1 : 0)}¢`,
   });
 }
 
@@ -256,6 +338,44 @@ function renderCharts() {
     emptyText: i1 > i0 ? null : 'Waiting for data…',
   });
   $('mny-subtitle').textContent = `S − K in dollars; S = ${SOURCE_LABEL[S.settings.source]}${S.settings.source === 'adj' ? ' (raw Coinbase until basis data exist)' : ''}`;
+
+  // --- model vs market
+  const mkMids = buildSeries(i0, i1, (i) => D[i].mid);
+  const models = buildSeries(i0, i1, modelValue);
+  const bfMkMids = buildSeries(i0, i1, (i) => D[i].mid, { src: 'backfill', maxGapMs: 61000 });
+  const bfModels = buildSeries(i0, i1, modelValue, { src: 'backfill', maxGapMs: 61000 });
+  const lastMo = lastIndexWhere(i0, i1, (i) => modelValue(i) != null && S.samples[i].src === 'live');
+  charts.model.render({
+    xMin, xMax, yDomain: [0, 1], yTicks: [0, 0.25, 0.5, 0.75, 1],
+    lines: mkMids, lines2: models, thinLines: bfMkMids, thinLines2: bfModels,
+    dots: bfMkMids.flat(), dots2: bfModels.flat(),
+    refs: [{ y: 0.5, label: '50¢' }],
+    endLabel: lastMo >= 0 && S.settings.range !== 'all' ? { t: S.samples[lastMo].t, v: modelValue(lastMo), text: cents(modelValue(lastMo)) } : null,
+    emptyText: i1 > i0 ? null : 'Waiting for data…',
+  });
+
+  // --- deviation
+  const devs = buildSeries(i0, i1, devValue);
+  const bfDevs = buildSeries(i0, i1, devValue, { src: 'backfill', maxGapMs: 61000 });
+  let dMax = 0, ae = 0, an = 0;
+  for (let i = i0; i < i1; i++) {
+    const v = devValue(i);
+    if (v == null) continue;
+    dMax = Math.max(dMax, Math.abs(v));
+    if (S.samples[i].src === 'live') { ae += Math.abs(v); an++; }
+  }
+  const dDom = [-Math.max(0.005, dMax * 1.15), Math.max(0.005, dMax * 1.15)];
+  charts.dev.render({
+    xMin, xMax, yDomain: dDom, yTicks: niceTicks(dDom[0], dDom[1], 4),
+    lines: devs, thinLines: bfDevs, dots: bfDevs.flat(),
+    refs: [{ y: 0, label: 'even' }],
+    emptyText: i1 > i0 ? null : 'Waiting for data…',
+  });
+  const li = latestLiveIdx();
+  const sigNow = li >= 0 ? modelSigmaAt(li) : null;
+  const perPt = S.settings.finalSigma === 'iv' ? 'per-point mid IV' : S.settings.finalSigma === 'tr15' ? 'per-point trailing vol' : 'current σ across history';
+  $('model-subtitle').textContent = `Orange = averaging-aware digital at σ = ${pct(sigNow)} (${sigmaLabel()}; ${perPt})`;
+  $('dev-subtitle').textContent = an ? `Mean |deviation| over ${an} live points in range: ${(ae / an * 100).toFixed(1)}¢` : 'No live model values in range';
   if (S.hoverIdx != null) showHover(S.hoverIdx, S.hoverChart);
 }
 
@@ -306,10 +426,13 @@ function showHover(i, chart) {
   const s = S.samples[i], d = S.derived[i];
   if (!s || !d) return;
   const mny = d.S != null && s.K != null ? d.S - s.K : null;
+  const mv = modelValue(i);
   const pos = {
     iv: charts.iv.showCrosshair(s.t, d.iv),
     mid: charts.mid.showCrosshair(s.t, d.mid),
     mny: charts.mny.showCrosshair(s.t, mny),
+    model: charts.model.showCrosshair(s.t, mv),
+    dev: charts.dev.showCrosshair(s.t, mv != null && d.mid != null ? mv - d.mid : null),
   };
   const key = Object.keys(charts).find((k) => charts[k] === chart) || 'iv';
   tooltip.replaceChildren();
@@ -317,11 +440,11 @@ function showHover(i, chart) {
   head.className = 't-head';
   head.textContent = `${hms(s.t)} · window ${hm(s.ws)}–${hm(s.we)} · ${mmss(Math.max(0, d.tau))} left${s.src === 'backfill' ? ' · backfill (1 min)' : ''}`;
   tooltip.appendChild(head);
-  const row = (v, k, keyed = false) => {
+  const row = (v, k, keyed = false, keyCls = '') => {
     const r = document.createElement('div');
     r.className = 'row';
     const kk = document.createElement('span');
-    kk.className = keyed ? 'key' : 'key none';
+    kk.className = keyed ? `key ${keyCls}`.trim() : 'key none';
     const vv = document.createElement('span');
     vv.className = 'v';
     vv.textContent = v;
@@ -335,6 +458,8 @@ function showHover(i, chart) {
   row(d.ivLo != null ? `${pct(d.ivLo)} – ${pct(d.ivHi)}` : '–', 'IV at bid / ask');
   row(cents(d.mid), 'Up mid', true);
   row(`${cents(s.bid, 0)} / ${cents(s.ask, 0)}`, 'Bid / ask');
+  row(cents(mv), 'Model fair value', true, 's2');
+  row(mv != null && d.mid != null ? signedCents(mv - d.mid) : '–', 'Model − mid');
   row(usd(d.S), `Spot (${SOURCE_LABEL[d.used]})`);
   row(usd(s.K), 'Price to beat (K)');
   row(signedUsd(mny), 'S − K', true);
@@ -412,6 +537,215 @@ function renderTiles() {
   }
 }
 
+// ------------------------------------------------------------ final-minute settlement math
+function latestLiveIdx() {
+  for (let i = S.samples.length - 1; i >= 0; i--) if (S.samples[i].src === 'live') return i;
+  return -1;
+}
+
+const fmtZ = (z) => (!Number.isFinite(z) ? (z > 0 ? '+∞' : '−∞') : `${z >= 0 ? '+' : ''}${z.toFixed(2)}`);
+
+// ------------------------------------------------------------ regime banner
+function currentRegime() {
+  const i = latestLiveIdx();
+  if (i < 0) return { regime: null, i: -1 };
+  const s = S.samples[i];
+  const now = Date.now() - (S.clockSkew || 0);
+  if (now - s.t > 10000) return { regime: null, i, stale: true };
+  const tauWall = (s.we - now) / 1000;
+  if (tauWall <= 0) return { regime: null, i, closed: true };
+  return { regime: tauWall >= SETTLE_AVG_SEC ? 'pre' : 'final', i, tauWall };
+}
+
+function renderRegime() {
+  const bar = $('regime');
+  const { regime, tauWall } = currentRegime();
+  const setPill = (id, on) => {
+    const p = $(id);
+    p.textContent = on ? 'ACTIVE' : 'STANDBY';
+    p.className = `pill ${on ? 'on' : 'off'}`;
+  };
+  $('card-early').classList.toggle('dimmed', regime != null && regime !== 'pre');
+  $('card-final').classList.toggle('dimmed', regime != null && regime !== 'final');
+  bar.replaceChildren();
+  if (regime == null) {
+    bar.className = 'regime idle';
+    const dot = document.createElement('span');
+    dot.className = 'dot';
+    bar.append(dot, document.createTextNode('No live window'));
+    setPill('pill-early', false);
+    setPill('pill-final', false);
+    return;
+  }
+  bar.className = `regime ${regime}`;
+  const dot = document.createElement('span');
+  dot.className = 'dot';
+  const name = regime === 'pre' ? `FIRST 4 MINUTES · τ = ${mmss(tauWall)}` : `FINAL MINUTE · ${Math.max(1, Math.ceil(tauWall))} s left`;
+  const calc = document.createElement('span');
+  calc.className = 'calc';
+  calc.textContent = regime === 'pre'
+    ? 'using: digital on spot, F = S, τ_eff = τ − 40 s'
+    : 'using: digital on partial average, F = (known·E + S·L)/60, τ_eff = f²L/3';
+  bar.append(dot, document.createTextNode(name), calc);
+  setPill('pill-early', regime === 'pre');
+  setPill('pill-final', regime === 'final');
+}
+
+// ------------------------------------------------------------ first-4-minutes math
+function renderEarly() {
+  const grid = $('early-grid'), how = $('early-how'), idle = $('early-idle'), steps = $('early-steps'), formula = $('early-formula');
+  const showIdle = (msg) => { grid.hidden = true; how.hidden = true; formula.hidden = true; idle.textContent = msg; };
+  const { regime, i, tauWall } = currentRegime();
+  if (i < 0) return showIdle('Waiting for the first live quote…');
+  const s = S.samples[i], d = S.derived[i];
+  const now = Date.now() - (S.clockSkew || 0);
+  if (now - s.t > 10000) return showIdle(`Live data is stale: last quote at ${hms(s.t)}.`);
+  if (regime === 'final') return showIdle('In the final minute — the Final-minute YES price card below is active.');
+  if (regime == null) return showIdle('Window closed.');
+  if (s.K == null) return showIdle('The price to beat is not published yet.');
+  if (d.S == null) return showIdle(`No spot price from ${SOURCE_LABEL[d.used]}.`);
+  if (d.mid == null) return showIdle('One side of the book is empty.');
+  const sigma = modelSigmaAt(i), label = sigmaLabel();
+  if (!(sigma > 0)) return showIdle(sigmaMissingHint());
+  const tau = (s.we - s.t) / 1000;
+  const r = modelFairValue({ S: d.S, K: s.K, sigmaAnn: sigma, nowSec: s.t / 1000, endSec: s.we / 1000, knownAvg: null });
+  if (r.price == null) return showIdle('Not enough data for the model calculation.');
+  const plain = digitalCall(d.S, s.K, sigma, tau);
+  // trailing 60 s mean of the selected spot within this window
+  let sum = 0, n = 0;
+  for (let j = i; j >= 0 && S.samples[j].t > s.t - 60000; j--) {
+    if (S.samples[j].slug !== s.slug) continue;
+    const v = spotFor(S.samples[j], S.settings.source).S;
+    if (v != null) { sum += v; n++; }
+  }
+  const avg60 = n ? sum / n : null;
+  const dev = r.price - d.mid;
+  const spread = s.ask - s.bid;
+
+  grid.hidden = false;
+  how.hidden = false;
+  formula.hidden = false;
+  idle.textContent = '';
+  $('early-subtitle').textContent = `Window ${hm(s.ws)}–${hm(s.we)} · τ = ${mmss(tauWall)} · K ${usd(s.K)} · S ${usd(d.S)} (${SOURCE_LABEL[d.used]})`;
+  $('e-prob').textContent = cents(r.price);
+  $('e-prob-sub').textContent = `σ = ${pct(sigma)} (${label}) · τ_eff = ${r.tauEffSec.toFixed(0)} s`;
+  $('e-spot').textContent = usd(d.S);
+  $('e-spot-sub').textContent = `${signedUsd(d.S - s.K)} vs K`;
+  $('e-avg').textContent = usd(avg60);
+  $('e-avg-sub').textContent = avg60 == null ? 'no prints in the last 60 s' : `${n} prints · ${signedUsd(avg60 - s.K)} vs K`;
+  $('e-plain').textContent = cents(plain);
+  $('e-plain-sub').textContent = `gap vs model ${signedCents(plain - r.price)}`;
+  $('e-mkt').textContent = `${cents(s.bid, 0)} / ${cents(d.mid)} / ${cents(s.ask, 0)}`;
+  $('e-mkt-sub').textContent = 'bid / mid / ask';
+  $('e-dev').textContent = signedCents(dev);
+  $('e-dev-sub').textContent = `model − mid · ${Math.abs(dev) <= spread / 2 ? 'inside the spread' : 'outside the spread'}`;
+  const sTot = sigma * Math.sqrt(r.tauEffSec / SECONDS_PER_YEAR);
+  formula.textContent = `P = N(d₂), d₂ = [ln(F/K) − s²/2]/s · F = S = ${usd(d.S)} · s = ${sTot.toFixed(5)} · P = ${cents(r.price)}`;
+
+  steps.replaceChildren();
+  const ol = document.createElement('ol');
+  const li = (html) => { const el = document.createElement('li'); el.innerHTML = html; ol.appendChild(el); };
+  const esc = (v) => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  li(`Settlement is the mean of 60 prints starting <code>${esc(mmss(Math.max(0, tau - 60)))}</code> from now. None are observed, so there is no known part: the whole average is a bet on future spot.`);
+  li(`With the rate at zero, every future print has expectation <code>S = ${esc(usd(d.S))}</code>, so the average does too (iterated expectations). The forward is therefore <code>F = S</code> — exactly the forward of a plain digital.`);
+  li(`Averaging only trims variance: the mean of a 60 s path carries variance <code>60/3</code>, so <code>τ_eff = (T−60−t) + 20 = ${esc(r.tauEffSec.toFixed(0))} s</code> instead of <code>τ = ${esc(tau.toFixed(0))} s</code>. Same N(d₂) formula, slightly shrunk clock.`);
+  li(`Plain digital at τ: <code>${esc(cents(plain))}</code>. Averaged at τ_eff: <code>${esc(cents(r.price))}</code>. Gap <code>${esc(signedCents(plain - r.price))}</code> — near the money the two agree to a fraction of a cent; the gap widens when spot sits away from K.`);
+  li(`Makers quote <code>${esc(cents(s.bid, 0))}–${esc(cents(s.ask, 0))}</code> (mid <code>${esc(cents(d.mid))}</code>); the model deviates <code>${esc(signedCents(dev))}</code> at σ = <code>${esc(pct(sigma))}</code> (${esc(label)}). Makers' own IV at this quote is <code>${esc(pct(d.iv))}</code>.`);
+  steps.appendChild(ol);
+}
+
+function renderFinalMinute() {
+  const grid = $('final-grid'), how = $('final-how'), idle = $('final-idle'), steps = $('final-steps'), formula = $('final-formula');
+  const showIdle = (msg) => { grid.hidden = true; how.hidden = true; formula.hidden = true; idle.textContent = msg; };
+  const i = latestLiveIdx();
+  if (i < 0) return showIdle('Waiting for the first live quote…');
+  const s = S.samples[i], d = S.derived[i];
+  const now = Date.now() - (S.clockSkew || 0);
+  if (now - s.t > 10000) return showIdle(`Live data is stale: last quote at ${hms(s.t)}.`);
+  const tauWall = (s.we - now) / 1000;
+  if (tauWall > SETTLE_AVG_SEC) return showIdle(`The final minute starts in ${mmss(tauWall - SETTLE_AVG_SEC)} (window ${hm(s.ws)}–${hm(s.we)}). This section activates when τ ≤ 60 s.`);
+  if (tauWall <= 0) {
+    const w = S.windows.get(s.slug);
+    const settleTxt = w?.settle != null ? ` Settlement ${usd(w.settle)} vs K ${usd(w.K ?? s.K)}: ${w.outcome ?? (w.settle >= (w.K ?? s.K) ? 'Up' : 'Down')}.` : '';
+    return showIdle(`Window ${hm(s.ws)}–${hm(s.we)} is closed.${settleTxt}`);
+  }
+  if (s.K == null) return showIdle('The price to beat is not published yet.');
+  if (d.S == null) return showIdle(`No spot price from ${SOURCE_LABEL[d.used]}.`);
+  // mean of the recorded spot over [T-60s, now) within this window
+  const from = s.we - SETTLE_AVG_SEC * 1000;
+  let sum = 0, n = 0;
+  for (let j = i; j >= 0 && S.samples[j].slug === s.slug && S.samples[j].t >= from; j--) {
+    const v = spotFor(S.samples[j], S.settings.source).S;
+    if (v != null) { sum += v; n++; }
+  }
+  const E = Math.min(SETTLE_AVG_SEC, Math.max(0, Math.round((now - from) / 1000)));
+  const L = SETTLE_AVG_SEC - E;
+  if (E > 0 && n === 0) return showIdle('Not enough recorded final-minute prints for the averaging math yet.');
+  const knownAvg = n ? sum / n : null;
+  const sigma = modelSigmaAt(i), label = sigmaLabel();
+  if (!(sigma > 0)) return showIdle(sigmaMissingHint());
+  const fm = finalMinuteStats({ knownAvg: E === 0 ? null : knownAvg, elapsedSec: E, K: s.K, S: d.S, sigmaAnn: sigma });
+  if (!fm) return showIdle('Not enough data for the final-minute calculation.');
+  // lognormal cross-check: the averaging model's price at the same σ
+  let lnProb = null;
+  if (E > 0 && L > 0) {
+    const terms = settlementTerms({ S: d.S, nowSec: s.we / 1000 - L, endSec: s.we / 1000, model: 'avg', knownAvg });
+    if (!terms.error) lnProb = digitalCall(terms.F, s.K, sigma, terms.tauEffSec);
+  }
+
+  grid.hidden = false;
+  how.hidden = false;
+  idle.textContent = '';
+  $('final-subtitle').textContent = `Window ${hm(s.ws)}–${hm(s.we)} · ${L} s left · K ${usd(s.K)} · S ${usd(d.S)} (${SOURCE_LABEL[d.used]})`;
+
+  $('f-prob').textContent = cents(fm.prob);
+  $('f-prob-sub').textContent = `z = ${fmtZ(fm.z)}σ · σ = ${pct(sigma)} (${label}) · market ${cents(s.bid, 0)}–${cents(s.ask, 0)} (mid ${cents(d.mid)})`;
+  $('f-pct').textContent = `${(fm.pctDetermined * 100).toFixed(1)}%`;
+  const thin = E > 0 && n < Math.max(1, E * 0.8);
+  $('f-pct-sub').textContent = `${E} of 60 prints in · mean ${usd(knownAvg)}${thin ? ` · only ${n} observed` : ''}`;
+  if (L === 0) {
+    $('f-need').textContent = 'Settled';
+    $('f-need-sub').textContent = `average ${usd(knownAvg)} vs K ${usd(s.K)}`;
+    $('f-vsK').textContent = '–';
+    $('f-vsK-sub').textContent = 'no prints remain';
+    $('f-vsS').textContent = '–';
+    $('f-vsS-sub').textContent = 'no prints remain';
+  } else {
+    $('f-need').textContent = usd(fm.requiredRemainingAvg);
+    $('f-need-sub').textContent = `each of the ${L} remaining must average ≥ this for YES`;
+    const dirK = fm.neededVsStrike >= 0 ? 'above' : 'below';
+    $('f-vsK').textContent = signedUsd(fm.neededVsStrike);
+    $('f-vsK-sub').textContent = `per print ${dirK} K`;
+    const dirS = fm.neededVsSpot >= 0 ? 'above' : 'below';
+    $('f-vsS').textContent = signedUsd(fm.neededVsSpot);
+    $('f-vsS-sub').textContent = `per print ${dirS} current spot`;
+  }
+  $('f-proj').textContent = usd(fm.projected);
+  $('f-proj-sub').textContent = `cushion ${signedUsd(fm.cushion)} vs K`;
+  formula.hidden = false;
+  formula.textContent = L === 0
+    ? `Settled: average ${usd(knownAvg)} vs K ${usd(s.K)} → YES = ${cents(fm.prob, 0)}`
+    : `P = N(z), z = (proj − K)/sd = ${fmtZ(fm.z)} · P = ${cents(fm.prob)} · market mid ${cents(d.mid)}${lnProb != null ? ` · BS-avg check ${cents(lnProb)}` : ''}`;
+
+  // worked calculation, with this second's numbers substituted
+  steps.replaceChildren();
+  const ol = document.createElement('ol');
+  const li = (html) => { const el = document.createElement('li'); el.innerHTML = html; ol.appendChild(el); };
+  const esc = (v) => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  if (L === 0) {
+    li(`All 60 prints are in. Settlement ≈ <code>${esc(usd(knownAvg))}</code> vs K <code>${esc(usd(s.K))}</code>, so YES is worth <code>${esc(cents(fm.prob, 0))}</code>.`);
+  } else {
+    li(`Settlement is the mean of 60 prints. <code>${E}</code> are known (mean <code>${esc(usd(knownAvg))}</code>, sum <code>${esc(usd(knownAvg * E, 0))}</code>), <code>${L}</code> remain, so <code>${(fm.pctDetermined * 100).toFixed(1)}%</code> of the average is fixed.`);
+    li(`YES needs a 60-print mean ≥ K = <code>${esc(usd(s.K))}</code>, so the remaining prints must average ≥ <code>(60·K − known sum)/${L} = ${esc(usd(fm.requiredRemainingAvg))}</code>. That is <code>${esc(signedUsd(fm.neededVsStrike))}</code> per print vs the strike, or <code>${esc(signedUsd(fm.neededVsSpot))}</code> per print vs current spot <code>${esc(usd(d.S))}</code>.`);
+    li(`If the remaining prints hold at spot, settlement projects to <code>(${esc(usd(knownAvg * E, 0))} + ${L}·${esc(usd(d.S))})/60 = ${esc(usd(fm.projected))}</code>, a cushion of <code>${esc(signedUsd(fm.cushion))}</code> vs K.`);
+    const perSec = (d.S * sigma) / Math.sqrt(31536000);
+    li(`Odds assume the remaining prints random-walk with σ = <code>${esc(pct(sigma))}</code> (${esc(label)}): per-second vol is <code>S·σ/√year = ${esc(usd(perSec, 4))}</code>. A Brownian mean over ${L} s has variance L/3, so the remaining mean's stdev is <code>${esc(usd(perSec, 4))}·√(${L}/3) = ${esc(usd(fm.sdRemainingAvg))}</code> and the settlement's stdev is <code>(${L}/60)·that = ${esc(usd(fm.sdTotal))}</code>.`);
+    li(`z = (projected − K)/stdev = <code>${esc(usd(fm.cushion))}/${esc(usd(fm.sdTotal))} = ${esc(fmtZ(fm.z))}</code>, so P(settlement ≥ K) = N(z) = <code>${esc(cents(fm.prob))}</code>. Market mid is <code>${esc(cents(d.mid))}</code>${lnProb != null ? `; the Black-Scholes averaging model at the same σ gives <code>${esc(cents(lnProb))}</code>` : ''}.`);
+    if (thin) li(`Coverage is thin: only <code>${n}</code> of the <code>${E}</code> elapsed prints were observed from ${esc(SOURCE_LABEL[S.settings.source])}, so the known mean is an estimate.`);
+  }
+  steps.appendChild(ol);
+}
+
 function infoIcon() {
   const ns = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(ns, 'svg');
@@ -484,14 +818,14 @@ function renderTables() {
 
 // ------------------------------------------------------------ CSV
 function downloadCsv() {
-  const cols = ['time_utc', 'slug', 'source', 'window_start_utc', 'window_end_utc', 'tau_sec', 'bid', 'ask', 'mid', 'spot', 'spot_source', 'coinbase_mid', 'brti_basis', 'brti_60s_avg', 'price_to_beat', 'model', 'tau_eff_sec', 'iv_mid', 'iv_bid_ask_lo', 'iv_bid_ask_hi', 'status'];
+  const cols = ['time_utc', 'slug', 'source', 'window_start_utc', 'window_end_utc', 'tau_sec', 'bid', 'ask', 'mid', 'spot', 'spot_source', 'coinbase_mid', 'brti_basis', 'brti_60s_avg', 'price_to_beat', 'model', 'tau_eff_sec', 'iv_mid', 'iv_bid_ask_lo', 'iv_bid_ask_hi', 'model_sigma', 'model_fair', 'model_minus_mid', 'status'];
   const lines = [cols.join(',')];
   const [i0, i1] = visibleIdx(viewRange());
   for (let i = i0; i < i1; i++) {
     const s = S.samples[i], d = S.derived[i];
     lines.push([
       new Date(s.t).toISOString(), s.slug, s.src, new Date(s.ws).toISOString(), new Date(s.we).toISOString(), d.tau,
-      s.bid, s.ask, d.mid, d.S, d.used, s.cb, s.basis, s.brti, s.K, S.settings.model, d.tauEffSec?.toFixed(3), d.iv?.toFixed(6), d.ivLo?.toFixed(6), d.ivHi?.toFixed(6), d.status,
+      s.bid, s.ask, d.mid, d.S, d.used, s.cb, s.basis, s.brti, s.K, S.settings.model, d.tauEffSec?.toFixed(3), d.iv?.toFixed(6), d.ivLo?.toFixed(6), d.ivHi?.toFixed(6), modelSigmaAt(i)?.toFixed(6), modelValue(i)?.toFixed(6), devValue(i)?.toFixed(6), d.status,
     ].map((v) => (v == null ? '' : v)).join(','));
   }
   const a = document.createElement('a');
@@ -547,6 +881,9 @@ function renderAll() {
   if (S.settings.view !== 'ts') return;
   renderCharts();
   renderTiles();
+  renderRegime();
+  renderEarly();
+  renderFinalMinute();
   if (Date.now() - lastTableRender > 2000) { lastTableRender = Date.now(); renderTables(); }
 }
 
@@ -577,10 +914,19 @@ bindSeg('range', 'range');
 bindSeg('yscale', 'yscale');
 bindSelect('source', 'source');
 bindSelect('model', 'model');
+{
+  const sel = $('model-sigma');
+  sel.value = S.settings.finalSigma || 'tr15';
+  sel.addEventListener('change', () => {
+    S.settings.finalSigma = sel.value;
+    saveSettings();
+    renderAll();
+  });
+}
 initTheme();
 $('csv').addEventListener('click', downloadCsv);
 $('tables').addEventListener('toggle', () => { lastTableRender = 0; renderTables(); });
-setInterval(() => S.settings.view === 'ts' && renderTiles(), 1000); // countdown keeps ticking between samples
+setInterval(() => { if (S.settings.view === 'ts') { renderTiles(); renderRegime(); renderEarly(); renderFinalMinute(); } }, 1000); // countdown keeps ticking between samples
 setView(S.settings.view || 'ts');
 loadState().then(connect).catch((e) => {
   $('t-iv-sub').textContent = `Could not reach the local server: ${e.message}`;

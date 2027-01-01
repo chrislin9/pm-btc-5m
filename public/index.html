@@ -44,6 +44,14 @@
         <option value="avg">BS + settlement averaging</option>
       </select>
     </label>
+    <label class="ctl" data-view="ts">Model σ
+      <select id="model-sigma" title="Volatility used by the model YES price (cards and graphs)">
+        <option value="tr15">Trailing 15 min</option>
+        <option value="rv60">Realized 1 h</option>
+        <option value="rv15">Realized 15 min</option>
+        <option value="iv">Implied (mid)</option>
+      </select>
+    </label>
     <label class="ctl" data-view="ts">IV axis
       <span class="seg" id="yscale">
         <button data-v="robust" aria-pressed="true">Robust</button>
@@ -92,6 +100,102 @@
     </div>
   </section>
 
+  <div class="regime" id="regime" role="status" aria-live="polite"></div>
+
+  <section class="card" id="card-early" aria-labelledby="h-early">
+    <div class="card-head">
+      <div>
+        <h2 id="h-early">First-4-minutes YES price <span class="pill" id="pill-early"></span></h2>
+        <div class="subtitle" id="early-subtitle">Settlement average is entirely in the future: a digital on spot with a shrunk clock</div>
+      </div>
+    </div>
+    <div id="early-idle" class="clip-note"></div>
+    <div class="fm-grid" id="early-grid" hidden>
+      <div class="fm-metric hero">
+        <div class="label">Model YES price</div>
+        <div class="value" id="e-prob">–</div>
+        <div class="sub" id="e-prob-sub"></div>
+      </div>
+      <div class="fm-metric">
+        <div class="label">Spot now</div>
+        <div class="value" id="e-spot">–</div>
+        <div class="sub" id="e-spot-sub"></div>
+      </div>
+      <div class="fm-metric">
+        <div class="label">Trailing 60 s average</div>
+        <div class="value" id="e-avg">–</div>
+        <div class="sub" id="e-avg-sub"></div>
+      </div>
+      <div class="fm-metric">
+        <div class="label">Plain digital (no averaging)</div>
+        <div class="value" id="e-plain">–</div>
+        <div class="sub" id="e-plain-sub"></div>
+      </div>
+      <div class="fm-metric">
+        <div class="label">Market: Up bid / mid / ask</div>
+        <div class="value" id="e-mkt">–</div>
+        <div class="sub" id="e-mkt-sub"></div>
+      </div>
+      <div class="fm-metric">
+        <div class="label">Deviation: model − market</div>
+        <div class="value" id="e-dev">–</div>
+        <div class="sub" id="e-dev-sub"></div>
+      </div>
+    </div>
+    <code class="formula" id="early-formula" hidden></code>
+    <details class="fm-how" id="early-how" hidden>
+      <summary>Why this is just a digital option</summary>
+      <div id="early-steps"></div>
+    </details>
+  </section>
+
+  <section class="card" id="card-final" aria-labelledby="h-final">
+    <div class="card-head">
+      <div>
+        <h2 id="h-final">Final-minute YES price <span class="pill" id="pill-final"></span></h2>
+        <div class="subtitle" id="final-subtitle">Settlement is the mean of the 60 one-second BRTI prints in the last minute</div>
+      </div>
+    </div>
+    <div id="final-idle" class="clip-note"></div>
+    <div class="fm-grid" id="final-grid" hidden>
+      <div class="fm-metric hero">
+        <div class="label">Model YES price</div>
+        <div class="value" id="f-prob">–</div>
+        <div class="sub" id="f-prob-sub"></div>
+      </div>
+      <div class="fm-metric">
+        <div class="label">Average determined</div>
+        <div class="value" id="f-pct">–</div>
+        <div class="sub" id="f-pct-sub"></div>
+      </div>
+      <div class="fm-metric">
+        <div class="label">Remaining must average</div>
+        <div class="value" id="f-need">–</div>
+        <div class="sub" id="f-need-sub"></div>
+      </div>
+      <div class="fm-metric">
+        <div class="label">Needed vs strike (per print)</div>
+        <div class="value" id="f-vsK">–</div>
+        <div class="sub" id="f-vsK-sub"></div>
+      </div>
+      <div class="fm-metric">
+        <div class="label">Needed vs spot (per print)</div>
+        <div class="value" id="f-vsS">–</div>
+        <div class="sub" id="f-vsS-sub"></div>
+      </div>
+      <div class="fm-metric">
+        <div class="label">Projected settlement</div>
+        <div class="value" id="f-proj">–</div>
+        <div class="sub" id="f-proj-sub"></div>
+      </div>
+    </div>
+    <code class="formula" id="final-formula" hidden></code>
+    <details class="fm-how" id="final-how" hidden>
+      <summary>How this is calculated</summary>
+      <div id="final-steps"></div>
+    </details>
+  </section>
+
   <section class="card" aria-labelledby="h-iv">
     <div class="card-head">
       <div>
@@ -128,6 +232,23 @@
       </div>
     </div>
     <div class="chart" id="c-mny"></div>
+  </section>
+
+  <section class="card" aria-labelledby="h-model">
+    <div class="card-head">
+      <div>
+        <h2 id="h-model">Model vs market</h2>
+        <div class="subtitle" id="model-subtitle">Model YES price against the market mid, both regimes</div>
+      </div>
+      <div class="legend">
+        <span><svg viewBox="0 0 18 10" aria-hidden="true"><line x1="1" y1="5" x2="17" y2="5" stroke="var(--series-1)" stroke-width="2" stroke-linecap="round"/></svg>Market mid</span>
+        <span><svg viewBox="0 0 18 10" aria-hidden="true"><line x1="1" y1="5" x2="17" y2="5" stroke="var(--series-2)" stroke-width="2" stroke-linecap="round"/></svg>Model fair value</span>
+      </div>
+    </div>
+    <div class="chart" id="c-model"></div>
+    <h2 class="subhead">Deviation: model − market</h2>
+    <div class="subtitle" id="dev-subtitle"></div>
+    <div class="chart" id="c-dev"></div>
   </section>
 
   <div class="tooltip" id="tooltip" role="tooltip"></div>
@@ -227,6 +348,10 @@
     <p><strong>When there is no IV.</strong> If spot is above K but Up trades below 50¢, or below K with Up above 50¢, the midpoint and spot disagree on direction. Black-Scholes can only match that through the tiny −σ²τ/2 drift term, with absurd volatility, or not at all. Those seconds appear as ticks along the bottom of the IV chart. IV is also undefined exactly at the money, where a digital’s vega is zero. Close to that point, and in the last seconds of a window, a one-cent tick or a few dollars of spot error can move IV a lot. The shaded bid–ask IV range shows the tick part.</p>
     <p><strong>Spot sources.</strong> The market settles on CF Benchmarks’ BRTI. The Polymarket US gateway publishes two BRTI series. Its 1-second series is the <em>trailing 60-second average</em>, about 30 seconds behind spot; it equals the price to beat exactly at the window start. Its 1-minute series holds raw BRTI prints. The in-progress minute’s close is the latest print, so polling it every second gives the settlement index itself, about 1–2 seconds behind. That is the default S. “Coinbase + BRTI basis” adds the BRTI − Coinbase gap, averaged over the last 30 seconds, to live Coinbase BTC-USD. That is a slightly lower-latency estimate of the index. “Coinbase mid” uses Coinbase alone.</p>
     <p><strong>Settlement-averaging model (optional).</strong> Because the close is a 60-second average, less variance remains than τ implies. This option uses the moment-matched lognormal approximation: before the final minute, τ_eff = (T − 60s − t) + 60s/3. Inside the final minute the part of the average already observed is fixed: F = (known average × elapsed + S × remaining)/60, and τ_eff = f²·remaining/3 with f = S×remaining/(60F). This raises IV relative to the textbook digital. The gap is about 7% at the window open and grows toward the close.</p>
+    <p><strong>Final-minute YES price.</strong> Settlement is the mean of the 60 one-second BRTI prints in [T−60s, T). With E prints known (mean A) and L = 60 − E remaining, YES wins iff the remaining prints average at least (60·K − A·E)/L. The section shows the share E/60 already fixed, that required remaining average, how far it sits above or below the strike and the current spot on a per-print basis, and the projected settlement if the rest hold at spot. The odds treat the remaining prints as a random walk with annualized volatility σ (1-hour realized vol by default; 15-minute or the live implied vol are selectable): per-second dollar vol is S·σ/√year, the remaining mean's stdev is that times √(L/3) — the variance of a Brownian mean over L seconds is L/3 — and the settlement's stdev is (L/60) times that. With z = (projected − K)/stdev, the model price is N(z). It agrees with the lognormal averaging model at the same σ to well under a cent; both are shown so the difference is visible.</p>
+    <p><strong>One formula for both regimes.</strong> Every model price on the page — both regime cards and the orange graph line — is the same cash-or-nothing digital on the <em>forward of the settlement average</em>: P = N(d₂) with d₂ = [ln(F/K) − s²/2]/s and s = σ√(τ_eff/year). Only F and τ_eff change. Before the final minute (τ ≥ 60 s) no print is observed, so F = S and τ_eff = τ − 40 s. Inside it, F = (known average × elapsed + S × remaining)/60 and τ_eff = f²·remaining/3 with f = S×remaining/(60F). The regime banner above the cards shows which branch is live and which calculation it uses; the final-minute card's N(z) normal approximation is the same price to under half a cent.</p>
+    <p><strong>First 4 minutes.</strong> With the rate at zero, every future print has expectation S, so the future average does too (iterated expectations): the forward is F = S, exactly a plain digital's forward. Averaging only trims variance, because the mean of a 60-second path carries variance 60/3 rather than 60. The card therefore shows the model next to the plain digital at full τ: near the money they agree to a fraction of a cent and the gap widens as spot moves away from K. The trailing 60-second average is shown for context — what a 60-print mean looks like while the window is still forming.</p>
+    <p><strong>Model vs market.</strong> The orange line replays the model through history at the selected Model σ. The default is the trailing 15-minute volatility of the selected spot series itself (per point, time-weighted, expanding window early in the record); the 1-hour and 15-minute Coinbase RVs apply one current value across history, and Implied (mid) uses each point's own IV — with the averaging IV model that reproduces the mid by construction, which makes it a check on the arithmetic rather than a forecast. The deviation chart and its mean |deviation| say how far off the model is. On recorded data the averaging correction beats the plain digital by about 2¢ mean error, makers track roughly 30–35% short-horizon vol (a stale 1-hour RV missed by 11¢ during a regime change), shifting our spot ±3 s never helped (no measurable ≥1 s latency gap). A competitive final minute tracked at ~2.5¢ mean error while the plain digital missed by ~20¢ there, and two pinned final minutes agreed with the model to the 1¢ tick. Backfill dots are noisier because their quote and spot snapshots are not simultaneous.</p>
     <p><strong>Data.</strong> Recorded once a second by the local server from the public Polymarket US gateway (BBO, market terms, live BRTI) and the Coinbase Exchange feed. Windows before the server started are backfilled at one-minute resolution from Polymarket’s price history (Yes display price = best ask; 1 − No display price = best bid) the exchange’s 1-minute BRTI closes (the index at each minute mark), and Coinbase one-minute candles. They are noisier than the live 1-second record because the quote and spot snapshots are not taken at exactly the same instant. Realized volatility uses squared one-minute Coinbase log returns, annualized over 525,600 minutes.</p>
     <h3>Volatility surface</h3>
     <p><strong>Live surface.</strong> Every BTC contract on Polymarket US is a digital option on the same index and settlement rule (a 60-second BRTI average): the 5m, 15m, 1h and 1d Up/Down windows (one strike each, the price to beat) and the hourly, daily and weekly Above/Below ladders (many strikes, one expiry each). The server discovers them once a minute and fetches each live quote, stamping it with the BRTI at that moment. Each quote’s IV is computed with the same Black-Scholes digital inversion. Points are placed at standardized moneyness z = ln(K/S)/√τ, which puts a 5-minute and a 1-week strike on the same scale, and at log expiry.</p>

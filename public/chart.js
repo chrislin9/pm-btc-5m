@@ -58,7 +58,7 @@ export class TimeChart {
   y(v) { const { top, bottom } = this.margin; const [a, b] = this.data.yDomain; return top + (1 - (v - a) / (b - a)) * (this.height - top - bottom); }
 
   // data: { xMin, xMax, yDomain:[a,b], yTicks?, lines:[[[t,v],...]], thinLines, dots:[[t,v]], bands:[[[t,lo,hi],...]],
-  //         refs:[{y,label}], rug:[t], endLabel:{t,v,text}, emptyText }
+  //         lines2/thinLines2/dots2 (second series, orange), refs:[{y,label}], rug:[t], endLabel:{t,v,text}, emptyText }
   render(data) {
     this.data = data;
     const svg = this.svg;
@@ -111,7 +111,10 @@ export class TimeChart {
     }
     for (const seg of data.thinLines || []) this.#line(plot, seg, pxW, 'series-line thin');
     for (const seg of data.lines || []) this.#line(plot, seg, pxW, 'series-line');
+    for (const seg of data.thinLines2 || []) this.#line(plot, seg, pxW, 'series-line thin s2');
+    for (const seg of data.lines2 || []) this.#line(plot, seg, pxW, 'series-line s2');
     for (const [t, v] of data.dots || []) el('circle', { class: 'series-dot', cx: this.x(t), cy: this.y(v), r: 4 }, plot);
+    for (const [t, v] of data.dots2 || []) el('circle', { class: 'series-dot s2', cx: this.x(t), cy: this.y(v), r: 3 }, plot);
     if (data.rug?.length) {
       const g = el('g', {}, svg);
       const yb = H - m.bottom;

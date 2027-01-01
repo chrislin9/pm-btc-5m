@@ -21,7 +21,10 @@ Environment variables: `PORT` (8000), `HOST` (127.0.0.1), `BACKFILL_HOURS` (2, m
   seconds where no Black-Scholes IV exists (see below).
 * **Up contract price** (mid with bid–ask band) and **spot minus price to beat**, on
   the same time axis, with a crosshair tooltip synced across all three charts.
-* Stat tiles, a table view (per-window summary and latest observations), and CSV export.
+* Stat tiles, a regime banner (first 4 minutes vs final minute, with the live
+  formula), matching regime cards with worked calculations, a model-vs-market
+  graph with a deviation chart and mean |deviation|, a table view (per-window
+  summary and latest observations), and CSV export.
 * Controls: range (this window / 15 min / 1 hour / all), spot source, model, IV axis scale.
 
 ## Volatility surface tab
@@ -94,6 +97,16 @@ lognormal approximation: τ_eff = (T − 60 − t) + 20 s before the final minut
 the final minute, F = (known avg × elapsed + S × remaining)/60 and
 τ_eff = f²·remaining/3 with f = S·remaining/(60F).
 
+**Unified fair value.** Both regimes are one digital on the forward of the
+settlement average, P = N(d₂) with s = σ√(τ_eff/year); only F and τ_eff change
+(`modelFairValue` in `lib/bs.js`). Before the final minute the forward is spot,
+so the price is a textbook digital with τ − 40 s on the clock. The model σ
+defaults to the trailing 15-minute vol of the index itself (per point,
+time-weighted). Fit against recorded mids: the averaging correction beats the
+plain digital by ~2¢ mean error (and by ~20¢ inside a competitive final minute),
+makers track ~30–35% short-horizon vol, and no ≥1 s latency gap was measurable. See "Model vs market" in the page's Method
+notes.
+
 ## Data sources (all public, no keys)
 
 | Data | Source |
@@ -112,8 +125,9 @@ average** of the BRTI: at T−1 s it equals the price to beat exactly, and it ru
 
 * `lib/surface.js`: surface points, quote filters, the smooth fit, bump/dent tests,
   monotonicity and history binning.
-* `lib/bs.js`: Black-Scholes digital pricing, the closed-form IV inversion, and the
-  averaging model. Shared by the server, the tests and the browser.
+* `lib/bs.js`: Black-Scholes digital pricing, the closed-form IV inversion, the
+  averaging model, the unified regime-aware fair value, and trailing realized
+  vol. Shared by the server, the tests and the browser.
 * `server.js`: 1 Hz recorder (appends to `data/samples.jsonl`), backfill, SSE stream, static files.
 * `public/`: the UI: `app.js`, `chart.js` (time series), `surface-view.js`, `surface3d.js`
   (canvas 3D), `xychart.js` (numeric XY charts) and `styles.css`. All dependency-free.
